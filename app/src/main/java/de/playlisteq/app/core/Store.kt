@@ -77,6 +77,11 @@ object Store {
         saveRules()
     }
 
+    fun updateRule(id: String, transform: (Rule) -> Rule) {
+        rules.update { list -> list.map { if (it.id == id) transform(it) else it } }
+        saveRules()
+    }
+
     fun deleteRule(id: String) {
         rules.update { list -> list.filterNot { it.id == id } }
         saveRules()

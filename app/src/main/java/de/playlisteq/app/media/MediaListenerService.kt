@@ -10,6 +10,7 @@ import android.os.Looper
 import android.service.notification.NotificationListenerService
 import de.playlisteq.app.core.LiveState
 import de.playlisteq.app.model.NowPlaying
+import de.playlisteq.app.model.Songs
 
 /**
  * Benachrichtigungszugriff wird nur benötigt, damit Android uns die aktiven Media-Sessions verrät:
@@ -79,6 +80,7 @@ class MediaListenerService : NotificationListenerService() {
             queueTitle = c.queueTitle?.toString()?.trim()?.takeUnless { isGeneric(it) },
             contextTitle = findContextTitle(c, md),
             playing = c === active,
+            queueKeys = c.queue?.mapNotNull { Songs.key(it.description.title) }?.distinct() ?: emptyList(),
             details = collectDetails(c, md),
         )
     }

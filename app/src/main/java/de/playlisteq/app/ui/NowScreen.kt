@@ -91,7 +91,7 @@ fun NowScreen(onCreateRule: (Rule) -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    fun draft(field: MatchField, pattern: String) {
+    fun draft(field: MatchField, pattern: String, songs: List<String> = emptyList()) {
         val n = np ?: return
         onCreateRule(
             Rule(
@@ -99,6 +99,7 @@ fun NowScreen(onCreateRule: (Rule) -> Unit) {
                 appLabel = n.appLabel,
                 field = field,
                 pattern = pattern,
+                songs = songs,
                 profileId = settings.defaultProfileId ?: profiles.firstOrNull()?.id.orEmpty(),
             )
         )
@@ -178,6 +179,10 @@ fun NowScreen(onCreateRule: (Rule) -> Unit) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (playlist != null) {
                         FilledTonalButton(onClick = { draft(MatchField.PLAYLIST, playlist) }) { Text("diese Playlist") }
+                    } else if (n.queueKeys.size >= 2) {
+                        FilledTonalButton(onClick = { draft(MatchField.SONGS, "", n.queueKeys) }) {
+                            Text("diese Warteschlange merken")
+                        }
                     }
                     n.album?.let { a -> OutlinedButton(onClick = { draft(MatchField.ALBUM, a) }) { Text("dieses Album") } }
                     OutlinedButton(onClick = { draft(MatchField.APP, "") }) { Text("ganze App") }

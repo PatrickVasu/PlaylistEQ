@@ -26,6 +26,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import de.playlisteq.app.core.LiveState
 import de.playlisteq.app.core.Store
 import de.playlisteq.app.media.AppInfo
 import de.playlisteq.app.model.MatchField
@@ -85,6 +87,8 @@ fun RulesScreen(onEdit: (Rule) -> Unit) {
                             Text(r.appLabel.ifBlank { r.packageName }, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 if (r.field == MatchField.APP) "Ganze App"
+                                else if (r.field == MatchField.SONGS) ("Gelernte Songs „${r.pattern}“ (${r.songs.size})" +
+                                    if (r.includeFollowUps) " + Automix" else "")
                                 else "${r.field.title} ${if (r.contains) "enthält" else "="} „${r.pattern}“" +
                                     if (r.field == MatchField.PLAYLIST && r.includeFollowUps) " + empfohlene Songs" else "",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -121,9 +125,14 @@ fun RuleDialog(initial: Rule, onDismiss: () -> Unit, onSave: (Rule) -> Unit) {
     var apps by remember { mutableStateOf<List<AppInfo.App>>(emptyList()) }
     LaunchedEffect(Unit) { apps = withContext(Dispatchers.IO) { AppInfo.launchable(ctx) } }
 
+    val nowPlaying by LiveState.nowPlaying.collectAsState()
     val valid = rule.packageName.isNotBlank() &&
         profiles.any { it.id == rule.profileId } &&
-        (rule.field == MatchField.APP || rule.pattern.isNotBlank())
+        when (rule.field) {
+            MatchField.APP -> true
+            MatchField.SONGS -> rule.songs.isNotEmpty()
+            else -> rule.pattern.isNotBlank()
+        }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -143,7 +152,45 @@ fun RuleDialog(initial: Rule, onDismiss: () -> Unit, onSave: (Rule) -> Unit) {
                         FilterChip(selected = rule.field == f, onClick = { rule = rule.copy(field = f) }, label = { Text(f.title) })
                     }
                 }
-                if (rule.field != MatchField.APP) {
+                if (rule.field == MatchField.SONGS) {
+                    Text(
+                        "Für Apps ohne Playlist-Namen (z. B. YouTube Music): Spiel die Playlist ab und übernimm " +
+                            "die Warteschlange. Die Playlist wird erkannt, wenn die Warteschlange größtenteils aus " +
+                            "diesen Songs besteht. Beim Hören werden neue Songs automatisch dazugelernt.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = rule.pattern,
+                        onValueChange = { rule = rule.copy(pattern = it) },
+                        label = { Text(rule.field.hint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text("${rule.songs.size} Songs gelernt", style = MaterialTheme.typography.bodyMedium)
+                    val queue = nowPlaying?.queueKeys.orEmpty()
+                    OutlinedButton(
+                        enabled = queue.isNotEmpty(),
+                        onClick = {
+                            val n = nowPlaying ?: return@OutlinedButton
+                            rule = rule.copy(
+                                songs = (rule.songs + n.queueKeys).distinct(),
+                                packageName = rule.packageName.ifBlank { n.packageName },
+                                appLabel = rule.appLabel.ifBlank { n.appLabel },
+                            )
+                        },
+                    ) { Text("Aktuelle Warteschlange übernehmen (${queue.size})") }
+                    if (rule.songs.isNotEmpty()) {
+                        TextButton(onClick = { rule = rule.copy(songs = emptyList()) }) { Text("Gelernte Songs löschen") }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = rule.includeFollowUps, onCheckedChange = { rule = rule.copy(includeFollowUps = it) })
+                        Text(
+                            "Empfohlene Songs / Automix einschließen, solange die Warteschlange noch zur Playlist gehört",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                } else if (rule.field != MatchField.APP) {
                     OutlinedTextField(
                         value = rule.pattern,
                         onValueChange = { rule = rule.copy(pattern = it) },
@@ -183,6 +230,7 @@ fun RuleDialog(initial: Rule, onDismiss: () -> Unit, onSave: (Rule) -> Unit) {
                         when (rule.field) {
                             MatchField.APP -> rule.copy(pattern = "", contains = false, includeFollowUps = false)
                             MatchField.PLAYLIST -> rule.copy(pattern = rule.pattern.trim())
+                            MatchField.SONGS -> rule.copy(pattern = rule.pattern.trim().ifBlank { "Gelernte Playlist" }, contains = false)
                             else -> rule.copy(pattern = rule.pattern.trim(), includeFollowUps = false)
                         }
                     )

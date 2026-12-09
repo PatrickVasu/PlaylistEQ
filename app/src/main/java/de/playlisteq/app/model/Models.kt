@@ -103,8 +103,15 @@ data class EqProfile(
     }
 }
 
+/** Songs werden über ihren Titel wiedererkannt (normalisiert). */
+object Songs {
+    fun key(title: CharSequence?): String? =
+        title?.toString()?.trim()?.lowercase()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }
+}
+
 enum class MatchField(val title: String, val hint: String) {
     PLAYLIST("Playlist", "Playlist-Name (oder Spotify-Playlist-Link)"),
+    SONGS("Gelernte Songs", "Name, z. B. der Playlist-Name"),
     ALBUM("Album", "Album-Name"),
     ARTIST("Künstler", "Künstler-Name"),
     TITLE("Titel", "Song- oder Videotitel"),
@@ -121,10 +128,13 @@ data class Rule(
     val profileId: String = "",
     /** Profil bleibt aktiv, wenn nach der Playlist empfohlene Songs / Autoplay weiterlaufen. */
     val includeFollowUps: Boolean = false,
+    /** Für SONGS: gelernte Songs der Playlist (normalisierte Titel). */
+    val songs: List<String> = emptyList(),
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("follow", includeFollowUps)
+        .put("songs", JSONArray(songs))
         .put("pkg", packageName)
         .put("label", appLabel)
         .put("field", field.name)
@@ -142,6 +152,7 @@ data class Rule(
             contains = o.optBoolean("contains", false),
             profileId = o.optString("profile"),
             includeFollowUps = o.optBoolean("follow", false),
+            songs = o.optJSONArray("songs")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList(),
         )
     }
 }
@@ -179,6 +190,8 @@ data class NowPlaying(
     /** Wiedergabe-Kontext, den die App mitschickt (bei Spotify: …extra.context_title). */
     val contextTitle: String? = null,
     val playing: Boolean,
+    /** Titel der Songs in der Warteschlange (normalisiert). */
+    val queueKeys: List<String> = emptyList(),
     /** Alle Rohdaten, die die App meldet (für die Ansicht „Technische Details“). */
     val details: List<Pair<String, String>> = emptyList(),
 )

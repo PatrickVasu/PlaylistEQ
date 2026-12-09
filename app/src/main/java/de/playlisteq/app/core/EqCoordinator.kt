@@ -6,6 +6,7 @@ import de.playlisteq.app.model.EqProfile
 import de.playlisteq.app.model.MatchField
 import de.playlisteq.app.model.NowPlaying
 import de.playlisteq.app.model.Rule
+import de.playlisteq.app.model.Songs
 import de.playlisteq.app.model.SpotifyContext
 import de.playlisteq.app.spotify.SpotifyClient
 import kotlinx.coroutines.CoroutineScope
@@ -85,10 +86,17 @@ object EqCoordinator {
         val cur = resolveWithReason(snap.np?.packageName, snap)
         LiveState.currentProfileName.value = cur.profile?.name
         LiveState.reason.value = cur.reason
+        LiveState.matchedRuleId.value = cur.rule?.id
+        cur.rule?.let { r -> snap.np?.let { n -> learnFromQueue(r, n) } }
         LiveState.followUp.value = cur.followUpOf
     }
 
-    private data class Resolution(val profile: EqProfile?, val reason: String, val followUpOf: String? = null)
+    private data class Resolution(
+        val profile: EqProfile?,
+        val reason: String,
+        val followUpOf: String? = null,
+        val rule: Rule? = null,
+    )
 
     private fun resolve(pkg: String?, snap: Snapshot): EqProfile? = resolveWithReason(pkg, snap).profile
 
@@ -106,8 +114,10 @@ object EqCoordinator {
                 val current = playlistOf(np, snap.sp)
                 val hit = appRules.filter { it.field != MatchField.APP }.firstOrNull { matches(it, np, snap.sp) }
                 if (hit != null) {
-                    if (hit.includeFollowUps) sticky[pkg] = Sticky(hit.id, now, current) else sticky.remove(pkg)
-                    byId[hit.profileId]?.let { return Resolution(it, "Regel: ${describe(hit)}") }
+                    // Gelernte Songs brauchen das nicht: die Warteschlange zeigt selbst, ob die Playlist noch läuft.
+                    if (hit.includeFollowUps && hit.field != MatchField.SONGS) sticky[pkg] = Sticky(hit.id, now, current)
+                    else sticky.remove(pkg)
+                    byId[hit.profileId]?.let { return Resolution(it, "Regel: ${describe(hit)}", rule = hit) }
                 }
                 // Keine Regel passt: laufen gerade empfohlene Songs nach einer Playlist?
                 val st = sticky[pkg]
@@ -136,6 +146,7 @@ object EqCoordinator {
 
     private fun describe(r: Rule): String =
         if (r.field == MatchField.APP) "Ganze App"
+        else if (r.field == MatchField.SONGS) "Gelernte Songs „${r.pattern}“"
         else "${r.field.title} ${if (r.contains) "enthält" else "="} „${r.pattern}“"
 
     private val RECOMMENDATION_HINTS = listOf(
@@ -154,6 +165,7 @@ object EqCoordinator {
             MatchField.ARTIST -> listOfNotNull(np.artist)
             MatchField.TITLE -> listOfNotNull(np.title)
             MatchField.APP -> return true
+            MatchField.SONGS -> return matchesSongs(rule, np)
         }
         val pattern = normalizePattern(rule.pattern)
         if (pattern.isEmpty()) return false
@@ -161,6 +173,42 @@ object EqCoordinator {
             val v = c.trim().lowercase()
             if (rule.contains) v.contains(pattern) else v == pattern
         }
+    }
+
+    /**
+     * Playlist ohne Namen (z. B. YouTube Music): Sie gilt als erkannt, wenn die Warteschlange größtenteils
+     * aus gelernten Songs besteht. Ein einzelner gemeinsamer Song in einer anderen Playlist reicht nicht.
+     */
+    private fun queueOverlap(rule: Rule, np: NowPlaying): Pair<Int, Int> {
+        val set = rule.songs.toHashSet()
+        return np.queueKeys.count { it in set } to np.queueKeys.size
+    }
+
+    private fun matchesSongs(rule: Rule, np: NowPlaying): Boolean {
+        if (rule.songs.isEmpty()) return false
+        val current = Songs.key(np.title)
+        val currentKnown = current != null && current in rule.songs
+        if (np.queueKeys.isEmpty()) return currentKnown
+        val (hits, size) = queueOverlap(rule, np)
+        val queueIsPlaylist = hits >= minOf(3, rule.songs.size) && hits.toFloat() / size >= 0.4f
+        return queueIsPlaylist && (currentKnown || rule.includeFollowUps)
+    }
+
+    /**
+     * Lange Playlists: Die App zeigt nur einen Ausschnitt der Warteschlange. Solange dieser eindeutig zur
+     * Playlist gehört, werden neue Songs automatisch dazugelernt.
+     */
+    private fun learnFromQueue(rule: Rule, np: NowPlaying) {
+        if (rule.field != MatchField.SONGS || np.packageName != rule.packageName) return
+        val (hits, size) = queueOverlap(rule, np)
+        if (size == 0 || hits.toFloat() / size < 0.6f) return
+        val current = Songs.key(np.title)
+        // Nur Songs bis einschließlich des aktuellen – was danach kommt, kann schon Automix sein.
+        val idx = current?.let { np.queueKeys.indexOf(it) } ?: -1
+        if (idx < 0) return
+        val learn = np.queueKeys.take(idx + 1).filter { it !in rule.songs }
+        if (learn.isEmpty()) return
+        Store.updateRule(rule.id) { it.copy(songs = (it.songs + learn).distinct()) }
     }
 
     private fun playlistCandidates(np: NowPlaying, sp: SpotifyContext?): List<String> {
